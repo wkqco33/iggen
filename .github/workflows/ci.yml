@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   lint:
-    name: Code Formatting Check
+    name: Code Formatting & Vet
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -20,117 +20,47 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check clang-format
-        run: |
-          sudo apt-get install -y clang-format
-          clang-format --dry-run --Werror src/*.cpp include/*.hpp tests/*.cpp
-
-  tidy:
-    name: clang-tidy (static analysis)
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          submodules: recursive
-          persist-credentials: false
+          go-version-file: go.mod
 
-      - name: Install toolchain
-        run: sudo apt-get install -y ninja-build clang-tidy
-
-      - name: Set VCPKG_ROOT and Binary Cache
+      - name: Check gofmt
         shell: bash
         run: |
-          echo "VCPKG_ROOT=$VCPKG_INSTALLATION_ROOT" >> "$GITHUB_ENV"
-          mkdir -p "$HOME/vcpkg_cache"
-          echo "VCPKG_DEFAULT_BINARY_CACHE=$HOME/vcpkg_cache" >> "$GITHUB_ENV"
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "::error::gofmt required on the following files:"
+            echo "$unformatted"
+            exit 1
+          fi
 
-      - name: Cache vcpkg artifacts
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ~/vcpkg_cache
-          key: vcpkg-tidy-${{ runner.os }}-${{ hashFiles('vcpkg.json') }}
-          restore-keys: vcpkg-tidy-${{ runner.os }}-
+      - name: Run go vet
+        run: go vet ./...
 
-      - name: Configure (compile_commands.json 포함)
-        shell: bash
-        run: cmake --preset debug
-
-      - name: Build dependencies so compile_commands.json is complete
-        run: cmake --build --preset debug
-
-      # .clang-tidy 의 WarningsAsErrors 가 비어 있어 경고는 실패로 이어지지 않는다.
-      # 컴파일 오류만 실패로 처리되므로 게이트로 사용할 수 있다.
-      - name: Run clang-tidy
-        shell: bash
-        run: |
-          clang-tidy -p build/debug --quiet src/main.cpp
-          for f in tests/*.cpp; do
-            clang-tidy -p build/debug --quiet "$f"
-          done
+      # 릴리스 SBOM 생성기의 자체 테스트를 PR/push CI에서도 실행한다.
+      - name: SBOM generator selftest
+        run: python3 tools/generate_sbom.py --selftest
 
   test:
-    name: Build & Test (${{ matrix.os }})
+    name: Test (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    # 의존성 빌드가 느린 러너에서 작업이 몇 시간씩 붙들리지 않게 상한을 둔다.
+    # 테스트가 멈춰 러너를 오래 붙들지 않게 상한을 둔다.
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          submodules: recursive
           persist-credentials: false
 
-      - name: Install Ninja (Linux)
-        if: runner.os == 'Linux'
-        run: sudo apt-get install -y ninja-build
-
-      - name: Install Ninja (macOS)
-        if: runner.os == 'macOS'
-        run: brew install ninja
-
-      - name: Setup MSVC + Ninja (Windows)
-        if: runner.os == 'Windows'
-        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
-
-      - name: Install Ninja (Windows)
-        if: runner.os == 'Windows'
-        run: choco install ninja --no-progress -y
-
-      - name: Set VCPKG_ROOT and Binary Cache
-        shell: bash
-        run: |
-          echo "VCPKG_ROOT=$VCPKG_INSTALLATION_ROOT" >> "$GITHUB_ENV"
-          mkdir -p "$HOME/vcpkg_cache"
-          echo "VCPKG_DEFAULT_BINARY_CACHE=$HOME/vcpkg_cache" >> "$GITHUB_ENV"
-
-      - name: Cache vcpkg artifacts
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          path: ~/vcpkg_cache
-          key: vcpkg-${{ runner.os }}-${{ hashFiles('vcpkg.json') }}
-          restore-keys: vcpkg-${{ runner.os }}-
+          go-version-file: go.mod
 
-      - name: Configure
+      - name: Run tests
         shell: bash
-        run: cmake --preset debug
-
-      - name: Build
-        run: cmake --build --preset debug
-
-      - name: Run Tests
-        shell: bash
-        run: ctest --preset debug --output-on-failure < /dev/null
-
-      # 경고를 오류로 승격한 구성은 Linux에서만 확인한다(다른 OS는 빌드 시간이 길다).
-      - name: Configure (warnings as errors)
-        if: runner.os == 'Linux'
-        shell: bash
-        run: cmake --preset debug -B build/strict -DIGGEN_WARNINGS_AS_ERRORS=ON
-
-      - name: Build (warnings as errors)
-        if: runner.os == 'Linux'
-        run: cmake --build build/strict
+        run: go test ./... -race -count=1

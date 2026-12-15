@@ -25,7 +25,7 @@ jobs:
       # 빌드 산출물/의존성 디렉터리가 다시 커밋되면 실패시킨다(저장소 비대화 방지).
       - name: Reject tracked build artifacts
         run: |
-          tracked_build="$(git ls-files | grep -E '(^|/)(build|builds|vcpkg_installed|_deps|node_modules|__pycache__|\.venv)/' || true)"
+          tracked_build="$(git ls-files | grep -E '(^|/)(build|builds|dist|node_modules|__pycache__|\.venv)/' || true)"
           if [ -n "$tracked_build" ]; then
             echo "::error::build artifacts must not be committed"
             echo "$tracked_build"

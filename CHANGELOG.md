@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-09-14
+
+### Changed
+
+- Reimplemented `iggen` in Go (Go 1.26.3, module `github.com/wkqco33/iggen`) instead of
+  C++17 with CMake and vcpkg. The entry point is `main.go` and implementation packages live
+  under `internal/` (`exitcode`, `ignore`, `detect`, `scan`, `paths`, `secret`, `output`,
+  `templates`, `gitignoreio`, `ai`, `report`, `cli`, `buildinfo`).
+- Replaced third-party C++ dependencies with two internal Go libraries:
+  `github.com/wkqco33/wcli` v0.2.3 for CLI parsing/logging and
+  `github.com/wkqco33/LLM_client_go` v0.2.0 for LLM providers.
+- Build and release are now driven by `go build -trimpath -o iggen .` and Go
+  cross-compilation for five platforms (`linux/amd64`, `linux/arm64`, `darwin/amd64`,
+  `darwin/arm64`, `windows/amd64`) instead of CMake presets and vcpkg.
+- Release SBOM generation now parses `go.sum` (`tools/generate_sbom.py --asset <asset>
+  --gosum go.sum --out <asset>.spdx.json`), emitting `pkg:golang/<module>@<version>` purls
+  instead of reading `vcpkg/status`.
+- Built-in default templates are embedded from `internal/templates/defaults.json` via
+  `//go:embed` (regenerated with `tools/fetch_defaults.py`).
+
+### Removed
+
+- CMake, vcpkg, FetchContent, clang-format, and clang-tidy tooling (custom C++ header-only
+  modules and the CMake-generated version header).
+- Local ONNX inference provider (`--ai-provider onnx` now fails as an unsupported provider).
+  Supported providers are `ollama` (default), `openai`, `azure`, and `custom`
+  (OpenAI-compatible).
+
+### Notes
+
+- The CLI contract is unchanged from 0.4.0: subcommands (`generate` default, `update`), all
+  flags, exit codes (`0`/`1`/`2`/`3`/`4`), stdout/stderr separation, the `--json` schema,
+  environment variables, cache locations, and cache `schema_version` 1 remain compatible.
+
 ## [0.4.0] - 2026-09-13
 
 ### Added
@@ -70,7 +104,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Initial release: scan the current directory, detect languages, and generate `.gitignore`
   through the gitignore.io API.
 
-[Unreleased]: https://github.com/wkqco33/iggen/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/wkqco33/iggen/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/wkqco33/iggen/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/wkqco33/iggen/compare/v0.3.0...v0.4.0
 [0.2.0]: https://github.com/wkqco33/iggen/compare/v0.1.1...v0.2.0
 [0.1.0]: https://github.com/wkqco33/iggen/releases/tag/v0.1.0

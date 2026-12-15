@@ -12,7 +12,7 @@
 ## 보안 고려사항
 
 - gitignore.io API는 HTTPS로 호출하며, 서버 인증서를 시스템 CA 저장소로 검증합니다
-  (`include/api_client.hpp`의 `enable_server_certificate_verification(true)`).
+  (`internal/gitignoreio`의 TLS 설정에서 검증을 유지합니다).
   `IGGEN_API_BASE_URL`로 `http://`를 지정하면 TLS가 꺼지므로 로컬 테스트 용도로만
   사용하세요.
 - 템플릿 이름은 URL에 사용되기 전에 `[A-Za-z0-9+#._-]{1,64}` 패턴으로 검증되어 경로 주입을
@@ -23,4 +23,5 @@
 - 사용자 캐시(`templates.json`)는 임시 파일 + rename으로 원자적으로 기록되어 부분 기록된
   파일이 로드되지 않습니다.
 - 릴리스는 CI에서만 생성하며 SHA-256 체크섬, SPDX SBOM, 빌드 provenance attestation을 함께
-  배포합니다.
+  배포합니다. SBOM은 `go.sum`에서 추출한 Go 모듈 의존성 목록(`pkg:golang/<module>@<version>`
+  purl 포함)을 담습니다.

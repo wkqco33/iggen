@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """릴리스 산출물용 SPDX SBOM 생성기.
 
-vcpkg가 설치한 패키지 목록(vcpkg_installed/vcpkg/status)에서 정확한 의존성 버전을 읽어
-SPDX 2.3 JSON을 만든다. 바이너리만 스캔하면 C++ 의존성이 드러나지 않아 SBOM이 사실상
-빈 문서가 되므로, vcpkg의 설치 상태를 단일 소스로 사용한다.
+go.sum에 기록된 Go 모듈 의존성에서 정확한 모듈 버전을 읽어 SPDX 2.3 JSON을 만든다.
+바이너리만 스캔하면 의존성이 드러나지 않아 SBOM이 사실상 빈 문서가 되므로,
+go.sum을 단일 소스로 사용한다.
 
 사용:
     generate_sbom.py --asset iggen_linux_amd64.tar.gz \
-                     --status build/release/vcpkg_installed/vcpkg/status \
+                     --gosum go.sum \
                      --out iggen_linux_amd64.tar.gz.spdx.json
     generate_sbom.py --selftest
 """
@@ -84,46 +84,28 @@ def parse_json(text: str) -> dict | None:
         return None
 
 
-def parse_status(text: str) -> list[dict[str, str]]:
-    """vcpkg status 파일을 패키지 스탠자 목록으로 파싱한다.
+def parse_gosum(text: str) -> list[dict[str, str]]:
+    """go.sum 텍스트를 모듈 의존성 목록으로 파싱한다.
 
-    형식은 Debian control과 같은 'Key: value' 블록이며 빈 줄로 구분된다.
-    'install ok installed' 상태인 패키지만 대상으로 한다.
+    각 줄은 '<module> <version> <hash>' 형식이다. 'h1:' 해시를 가진 줄만 실제
+    의존성으로 보고, go.mod 해시 줄('/go.mod' 접미사)은 제외한다.
+    module@version 기준으로 중복을 제거하고 module, version 순으로 정렬한다.
     """
-    stanzas: list[dict[str, str]] = []
-    current: dict[str, str] = {}
+    entries: dict[tuple[str, str], dict[str, str]] = {}
     for line in text.splitlines():
-        if not line.strip():
-            if current:
-                stanzas.append(current)
-                current = {}
+        parts = line.split()
+        if len(parts) < 3:
             continue
-        if line[0].isspace() or ":" not in line:
-            continue  # 연속 줄/알 수 없는 형식은 무시
-        key, _, value = line.partition(":")
-        current[key.strip()] = value.strip()
-    if current:
-        stanzas.append(current)
-
-    packages: list[dict[str, str]] = []
-    for stanza in stanzas:
-        name = stanza.get("Package", "")
-        if not name or not stanza.get("Status", "").startswith("install ok"):
+        module, version, digest = parts[0], parts[1], parts[2]
+        if not digest.startswith("h1:"):
             continue
-        packages.append(
-            {
-                "name": name,
-                "version": stanza.get("Version", "unknown"),
-                "architecture": stanza.get("Architecture", ""),
-                "abi": stanza.get("Abi", ""),
-                "depends": stanza.get("Depends", ""),
-            }
-        )
-    packages.sort(key=lambda package: package["name"])
-    return packages
+        if module.endswith("/go.mod") or version.endswith("/go.mod"):
+            continue
+        entries[(module, version)] = {"module": module, "version": version}
+    return [entries[key] for key in sorted(entries)]
 
 
-def build_document(asset_name: str, asset_sha256: str, packages: list[dict[str, str]]) -> dict:
+def build_document(asset_name: str, asset_sha256: str, modules: list[dict[str, str]]) -> dict:
     created = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     namespace = f"https://github.com/wkqco33/iggen/sbom/{sanitize_id(asset_name)}-{asset_sha256}"
 
@@ -150,15 +132,14 @@ def build_document(asset_name: str, asset_sha256: str, packages: list[dict[str, 
         }
     ]
 
-    id_by_name: dict[str, str] = {}
-    for package in packages:
-        spdx_id = f"SPDXRef-Package-{sanitize_id(package['name'])}"
-        id_by_name[package["name"]] = spdx_id
+    for module in modules:
+        coordinate = f"{module['module']}@{module['version']}"
+        spdx_id = f"SPDXRef-Package-{sanitize_id(coordinate)}"
         spdx_packages.append(
             {
-                "name": package["name"],
+                "name": module["module"],
                 "SPDXID": spdx_id,
-                "versionInfo": package["version"],
+                "versionInfo": module["version"],
                 "downloadLocation": "NOASSERTION",
                 "filesAnalyzed": False,
                 "licenseConcluded": "NOASSERTION",
@@ -168,12 +149,9 @@ def build_document(asset_name: str, asset_sha256: str, packages: list[dict[str, 
                     {
                         "referenceCategory": "PACKAGE-MANAGER",
                         "referenceType": "purl",
-                        "referenceLocator": f"pkg:vcpkg/{package['name']}@{package['version']}",
+                        "referenceLocator": f"pkg:golang/{module['module']}@{module['version']}",
                     }
                 ],
-                "comment": (
-                    f"vcpkg ABI {package['abi']}" if package["abi"] else "installed via vcpkg"
-                ),
             }
         )
         relationships.append(
@@ -183,21 +161,6 @@ def build_document(asset_name: str, asset_sha256: str, packages: list[dict[str, 
                 "relatedSpdxElement": spdx_id,
             }
         )
-
-    # 패키지 간 의존 관계도 기록한다(가능한 범위에서).
-    for package in packages:
-        source = id_by_name[package["name"]]
-        for dependency in re.split(r",\s*", package["depends"]):
-            dependency_name = dependency.split("(")[0].strip()
-            target = id_by_name.get(dependency_name)
-            if target:
-                relationships.append(
-                    {
-                        "spdxElementId": source,
-                        "relationshipType": "DEPENDS_ON",
-                        "relatedSpdxElement": target,
-                    }
-                )
 
     return {
         "spdxVersion": SCHEMA_VERSION,
@@ -214,16 +177,19 @@ def build_document(asset_name: str, asset_sha256: str, packages: list[dict[str, 
     }
 
 
-def generate(asset: str, status_paths: list[str], out_path: str) -> int:
-    packages: dict[str, dict[str, str]] = {}
-    for status_path in status_paths:
-        text = read_text(status_path)
+def generate(asset: str, gosum_paths: list[str], out_path: str) -> int:
+    modules: dict[tuple[str, str], dict[str, str]] = {}
+    for gosum_path in gosum_paths:
+        text = read_text(gosum_path)
         if text is None:
             return 1
-        for package in parse_status(text):
-            packages.setdefault(package["name"], package)
-    if not packages:
-        print("error: no installed vcpkg packages found in the status file(s)", file=sys.stderr)
+        for module in parse_gosum(text):
+            modules[(module["module"], module["version"])] = module
+    if not modules:
+        print(
+            "error: no Go module dependencies found (only go.mod hashes or empty go.sum)",
+            file=sys.stderr,
+        )
         return 1
 
     digest = sha256_of(asset)
@@ -231,7 +197,8 @@ def generate(asset: str, status_paths: list[str], out_path: str) -> int:
         return 1
 
     asset_name = Path(asset).name
-    document = build_document(asset_name, digest, sorted(packages.values(), key=lambda p: p["name"]))
+    ordered = [modules[key] for key in sorted(modules)]
+    document = build_document(asset_name, digest, ordered)
     if not write_text(out_path, json.dumps(document, indent=2) + "\n"):
         return 1
 
@@ -239,28 +206,16 @@ def generate(asset: str, status_paths: list[str], out_path: str) -> int:
     return 0
 
 
-SELFTEST_STATUS = """Package: openssl
-Version: 3.6.4
-Architecture: x64-linux
-Abi: abc123
-Status: install ok installed
+SELFTEST_GOSUM = """github.com/wkqco33/wcli v0.2.3 h1:aaa
+github.com/wkqco33/wcli v0.2.3/go.mod h1:bbb
+github.com/wkqco33/wcli v0.2.3 h1:aaa
+github.com/example/zeta v1.0.0 h1:ddd
+github.com/example/alpha v0.1.0/go.mod h1:fff
+github.com/example/zeta v1.0.0/go.mod h1:eee
+github.com/wkqco33/LLM_client_go v0.2.0 h1:ccc
+"""
 
-Package: cpr
-Version: 1.11.2
-Depends: curl, openssl
-Architecture: x64-linux
-Abi: def456
-Status: install ok installed
-
-Package: curl
-Version: 8.15.0
-Architecture: x64-linux
-Abi: ghi789
-Status: install ok installed
-
-Package: not-installed-port
-Version: 1.0.0
-Status: purge ok not-installed
+SELFTEST_GOMOD_ONLY = """github.com/example/alpha v0.1.0/go.mod h1:fff
 """
 
 
@@ -270,21 +225,37 @@ def require(condition: bool, message: str) -> None:
 
 
 def selftest() -> int:
-    packages = parse_status(SELFTEST_STATUS)
+    modules = parse_gosum(SELFTEST_GOSUM)
+    coordinates = [f"{module['module']}@{module['version']}" for module in modules]
     require(
-        [package["name"] for package in packages] == ["cpr", "curl", "openssl"],
-        "status 파싱/정렬/필터가 잘못되었습니다",
+        coordinates
+        == [
+            "github.com/example/zeta@v1.0.0",
+            "github.com/wkqco33/LLM_client_go@v0.2.0",
+            "github.com/wkqco33/wcli@v0.2.3",
+        ],
+        f"go.sum 파싱/필터/중복 제거/정렬이 잘못되었습니다: {coordinates}",
     )
 
     with tempfile.TemporaryDirectory() as tmp:
         asset = str(Path(tmp) / "iggen_test.tar.gz")
-        status_path = str(Path(tmp) / "status")
+        gosum_path = str(Path(tmp) / "go.sum")
+        gomod_only_path = str(Path(tmp) / "go.mod.sum")
+        missing_path = str(Path(tmp) / "missing.sum")
         out_path = str(Path(tmp) / "out.spdx.json")
 
         require(write_bytes(asset, b"payload"), "asset 생성이 실패했습니다")
-        require(generate(asset, [status_path], out_path) == 1, "status 없이 성공하면 안 됩니다")
-        require(write_text(status_path, SELFTEST_STATUS), "status 생성이 실패했습니다")
-        require(generate(asset, [status_path], out_path) == 0, "SBOM 생성이 실패했습니다")
+        require(
+            generate(asset, [missing_path], out_path) == 1,
+            "go.sum 없이 성공하면 안 됩니다",
+        )
+        require(write_text(gomod_only_path, SELFTEST_GOMOD_ONLY), "go.mod 해시 파일 생성 실패")
+        require(
+            generate(asset, [gomod_only_path], out_path) == 1,
+            "go.mod 해시만 있는 go.sum으로 성공하면 안 됩니다",
+        )
+        require(write_text(gosum_path, SELFTEST_GOSUM), "go.sum 생성이 실패했습니다")
+        require(generate(asset, [gosum_path], out_path) == 0, "SBOM 생성이 실패했습니다")
 
         raw = read_text(out_path)
         require(raw is not None, "SBOM을 읽을 수 없습니다")
@@ -299,8 +270,18 @@ def selftest() -> int:
 
     ids = {package["SPDXID"] for package in document["packages"]}
     require("SPDXRef-Package-iggen-test.tar.gz" in ids, f"asset 패키지 누락: {ids}")
-    require("SPDXRef-Package-openssl" in ids, f"openssl 패키지 누락: {ids}")
-    require("SPDXRef-Package-not-installed-port" not in ids, "미설치 포트가 포함되었습니다")
+    require(
+        "SPDXRef-Package-github.com-wkqco33-wcli-v0.2.3" in ids,
+        f"wcli 패키지 누락: {ids}",
+    )
+    require(
+        "SPDXRef-Package-github.com-example-alpha-v0.1.0" not in ids,
+        "go.mod 해시만 있는 모듈이 포함되었습니다",
+    )
+    require(
+        len([p for p in document["packages"] if p["name"] == "github.com/wkqco33/wcli"]) == 1,
+        "중복 의존성이 제거되지 않았습니다",
+    )
 
     asset_package = next(p for p in document["packages"] if p["name"] == "iggen_test.tar.gz")
     expected_digest = hashlib.sha256(b"payload").hexdigest()
@@ -308,24 +289,36 @@ def selftest() -> int:
         asset_package["checksums"][0]["checksumValue"] == expected_digest,
         "asset 체크섬이 잘못되었습니다",
     )
+    require(asset_package["licenseConcluded"] == "MIT", "asset licenseConcluded가 잘못되었습니다")
+    require(asset_package["licenseDeclared"] == "MIT", "asset licenseDeclared가 잘못되었습니다")
 
-    openssl = next(p for p in document["packages"] if p["name"] == "openssl")
-    require(openssl["versionInfo"] == "3.6.4", "openssl 버전이 잘못되었습니다")
+    wcli = next(p for p in document["packages"] if p["name"] == "github.com/wkqco33/wcli")
+    require(wcli["versionInfo"] == "v0.2.3", "wcli 버전이 잘못되었습니다")
+    require(wcli["downloadLocation"] == "NOASSERTION", "wcli downloadLocation이 잘못되었습니다")
+    require(wcli["filesAnalyzed"] is False, "wcli filesAnalyzed가 잘못되었습니다")
     require(
-        openssl["externalRefs"][0]["referenceLocator"] == "pkg:vcpkg/openssl@3.6.4",
+        wcli["externalRefs"][0]["referenceLocator"]
+        == "pkg:golang/github.com/wkqco33/wcli@v0.2.3",
         "purl이 잘못되었습니다",
     )
 
-    relations = [
-        (entry["spdxElementId"], entry["relationshipType"]) for entry in document["relationships"]
-    ]
-    require(("SPDXRef-DOCUMENT", "DESCRIBES") in relations, "DESCRIBES 관계가 없습니다")
+    relations = {
+        (entry["spdxElementId"], entry["relationshipType"], entry["relatedSpdxElement"])
+        for entry in document["relationships"]
+    }
+    asset_id = "SPDXRef-Package-iggen-test.tar.gz"
     require(
-        any(element.endswith("iggen-test.tar.gz") and kind == "DEPENDS_ON"
-            for element, kind in relations),
-        "asset -> 패키지 DEPENDS_ON 관계가 없습니다",
+        ("SPDXRef-DOCUMENT", "DESCRIBES", asset_id) in relations,
+        "DESCRIBES 관계가 없습니다",
     )
-    require(("SPDXRef-Package-cpr", "DEPENDS_ON") in relations, "cpr 의존 관계가 없습니다")
+    for module in modules:
+        dependency_id = "SPDXRef-Package-" + sanitize_id(
+            f"{module['module']}@{module['version']}"
+        )
+        require(
+            (asset_id, "DEPENDS_ON", dependency_id) in relations,
+            f"asset -> {module['module']} DEPENDS_ON 관계가 없습니다",
+        )
 
     print("selftest OK")
     return 0
@@ -335,7 +328,10 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="Generate an SPDX SBOM for a release asset")
     parser.add_argument("--asset", help="release artifact file")
     parser.add_argument(
-        "--status", action="append", default=[], help="vcpkg status file (repeatable)"
+        "--gosum",
+        action="append",
+        default=None,
+        help="go.sum file (repeatable, defaults to go.sum)",
     )
     parser.add_argument("--out", help="output SPDX JSON path")
     parser.add_argument("--selftest", action="store_true", help="run the built-in self test")
@@ -343,9 +339,10 @@ def main(argv: list[str]) -> int:
 
     if args.selftest:
         return selftest()
-    if not args.asset or not args.status or not args.out:
-        parser.error("--asset, --status and --out are required")
-    return generate(args.asset, args.status, args.out)
+    if not args.asset or not args.out:
+        parser.error("--asset and --out are required")
+    gosum_paths = args.gosum if args.gosum else ["go.sum"]
+    return generate(args.asset, gosum_paths, args.out)
 
 
 if __name__ == "__main__":

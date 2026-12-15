@@ -1,0 +1,83 @@
+version: "3"
+
+vars:
+  BIN: iggen
+  DIST: dist
+  PLATFORMS: linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64
+
+tasks:
+  default:
+    desc: 사용 가능한 태스크 목록 출력
+    silent: true
+    cmds:
+      - task --list
+
+  # --- 빌드 ---
+
+  build:
+    desc: 현재 플랫폼용 바이너리 빌드
+    cmds:
+      - go build -trimpath -o {{.BIN}} .
+
+  release:
+    desc: 전체 플랫폼 크로스컴파일 및 아카이브 생성 (dist/)
+    cmds:
+      - task: clean
+      - mkdir -p {{.DIST}}
+      - |
+        set -e
+        for target in {{.PLATFORMS}}; do
+          os="${target%/*}"
+          arch="${target#*/}"
+          if [ "$os" = "windows" ]; then
+            ext=".exe"
+            archive="zip"
+          else
+            ext=""
+            archive="tar.gz"
+          fi
+          name="{{.BIN}}_${os}_${arch}"
+          staging="{{.DIST}}/staging_${os}_${arch}"
+          mkdir -p "${staging}"
+          GOOS="$os" GOARCH="$arch" go build -trimpath -o "${staging}/{{.BIN}}${ext}" .
+          cp LICENSE README.md "${staging}/"
+          if [ "${archive}" = "zip" ]; then
+            (cd "${staging}" && zip -qr "../${name}.zip" "{{.BIN}}${ext}" LICENSE README.md)
+          else
+            tar -czf "{{.DIST}}/${name}.tar.gz" -C "${staging}" "{{.BIN}}${ext}" LICENSE README.md
+          fi
+          rm -rf "${staging}"
+        done
+      - ls -lh {{.DIST}}/
+
+  clean:
+    desc: 빌드 산출물 삭제
+    cmds:
+      - rm -f {{.BIN}} {{.BIN}}.exe
+      - rm -rf {{.DIST}}
+
+  # --- 테스트 ---
+
+  test:
+    desc: 정적 검사 후 단위 테스트 실행
+    cmds:
+      - go vet ./...
+      - go test ./...
+
+  test-race:
+    desc: 데이터 레이스 탐지 포함 테스트 실행
+    cmds:
+      - go test -race ./...
+
+  # --- 포맷 / 린트 ---
+
+  fmt:
+    desc: gofmt로 Go 소스 포맷
+    cmds:
+      - gofmt -w .
+
+  lint:
+    desc: gofmt 검사 및 go vet 정적 분석
+    cmds:
+      - test -z "$(gofmt -l .)" || (echo "gofmt 위반 파일:" && gofmt -l . && exit 1)
+      - go vet ./...

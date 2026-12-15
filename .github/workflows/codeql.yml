@@ -25,28 +25,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: ['c-cpp']
+        language: ['go']
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          submodules: recursive
           persist-credentials: false
 
-      - name: Install Ninja
-        run: sudo apt-get install -y ninja-build
-
-      - name: Set VCPKG_ROOT
-        shell: bash
-        run: echo "VCPKG_ROOT=$VCPKG_INSTALLATION_ROOT" >> "$GITHUB_ENV"
-
-      - name: Cache vcpkg artifacts
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          path: ~/.cache/vcpkg/archives
-          key: vcpkg-codeql-${{ runner.os }}-${{ hashFiles('vcpkg.json') }}
-          restore-keys: vcpkg-codeql-${{ runner.os }}-
+          go-version-file: go.mod
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@faaca9a8f6edddba5725ffe5adefdab6669a2eca # v3
@@ -54,11 +44,8 @@ jobs:
           languages: ${{ matrix.language }}
           queries: +security-and-quality
 
-      - name: Configure CMake
-        run: cmake --preset debug
-
-      - name: Build C++ targets for CodeQL tracing
-        run: cmake --build --preset debug
+      - name: Build Go targets for CodeQL tracing
+        run: go build ./...
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@faaca9a8f6edddba5725ffe5adefdab6669a2eca # v3

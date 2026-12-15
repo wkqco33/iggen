@@ -141,8 +141,7 @@ iggen update
 
 gitignore.io가 장애이거나 URL이 변경되거나 서비스가 종료되어도 `iggen`은 계속 동작합니다.
 
-- **내장 기본값**: 감지기가 생성할 수 있는 ~30개 언어 템플릿이 바이너리에 내장되어 있어
-  오프라인에서도 항상 사용할 수 있습니다. `tools/fetch_defaults.py`로 재생성합니다.
+- **내장 기본값**: 감지기가 생성할 수 있는 ~30개 언어 템플릿이 `internal/templates/defaults.json`에 담겨 `//go:embed`로 바이너리에 내장되어 있어 오프라인에서도 항상 사용할 수 있습니다. `tools/fetch_defaults.py`로 재생성합니다.
 - **사용자 캐시**: `iggen update`로 gitignore.io의 전체 템플릿 스냅샷을
   `$XDG_DATA_HOME/iggen/templates.json`(macOS: `~/Library/Application Support/iggen`,
   Windows: `%APPDATA%/iggen`)에 저장합니다.
@@ -158,9 +157,9 @@ gitignore.io가 장애이거나 URL이 변경되거나 서비스가 종료되어
 
 `--ai` 플래그를 사용하면 gitignore.io 템플릿에만 의존하지 않고, 실제 프로젝트 구조를 심층 분석하여 맞춤형 `.gitignore`를 작성합니다:
 
-- **프로젝트 컨텍스트 분석**: 빌드 도구 파일(`CMakeLists.txt`, `package.json`, `Cargo.toml`, `.env*` 등), 파일 확장자 통계, 샘플 디렉토리 트리를 자동 수집합니다.
-- **LLM 라이브러리 연동**: [`LLM_client`](https://github.com/wkqco33/LLM_client) 라이브러리를 통해 로컬 Ollama 또는 다양한 LLM 서버에 연결합니다.
-- **안전한 장애 복원 (Graceful Fallback)**: Ollama 서버가 꺼져 있거나 일시적 오류가 발생해도 작업을 중단하지 않고 기본 gitignore.io 템플릿으로 자동 폴백합니다.
+- **프로젝트 컨텍스트 분석**: 빌드 도구 파일(`go.mod`, `package.json`, `Cargo.toml`, `.env*` 등), 파일 확장자 통계, 샘플 디렉토리 트리를 자동 수집합니다.
+- **LLM 라이브러리 연동**: [`LLM_client_go`](https://github.com/wkqco33/LLM_client_go) 라이브러리를 통해 로컬 Ollama(`ollama`, 기본값), OpenAI(`openai`), Azure OpenAI(`azure`), OpenAI 호환 서버(`custom`)에 연결합니다.
+- **안전한 장애 복원 (Graceful Fallback)**: LLM 서버가 꺼져 있거나 일시적 오류가 발생해도 작업을 중단하지 않고 기본 gitignore.io 템플릿으로 자동 폴백합니다.
 
 ## 동작 방식
 
@@ -170,116 +169,87 @@ gitignore.io가 장애이거나 URL이 변경되거나 서비스가 종료되어
 4. (`--ai` 활성화 시) 프로젝트 파일 구조를 스캔하여 LLM을 통해 맞춤형 `.gitignore`로 정제
 5. `.gitignore` 기록 (기존 파일이면 확인 또는 `-y`)
 
-빌드 결과물, 의존성 디렉토리(`.git`, `build`, `node_modules`, `target`, `vcpkg_installed`,
-`cmake-build-*`, `.venv` 등)는 감지와 AI 컨텍스트 스캔에서 동일한 규칙으로 제외됩니다.
+빌드 결과물, 의존성 디렉토리(`.git`, `build`, `dist`, `node_modules`, `target`,
+`.venv`, `vendor` 등)는 감지와 AI 컨텍스트 스캔에서 동일한 규칙으로 제외됩니다.
 
-## Prerequisites
+## 요구사항
 
-### Linux (Ubuntu/Debian)
+- [Go](https://go.dev/dl/) 1.26.3 이상
+- (선택) `task` ([Taskfile](https://taskfile.dev/)) — 저장소에 정의된 빌드/검증 태스크 실행
 
-```bash
-sudo apt update
-sudo apt install build-essential autoconf autoconf-archive automake libtool pkg-config
-```
+의존성은 Go 모듈로 관리되며 별도 초기화가 필요 없습니다:
+
+- [`github.com/wkqco33/wcli`](https://github.com/wkqco33/wcli) v0.2.3 — CLI 파싱과 stderr 로깅
+- [`github.com/wkqco33/LLM_client_go`](https://github.com/wkqco33/LLM_client_go) v0.2.0 — LLM 프로바이더 연동
 
 ## 빌드
 
-### 의존성 설치
-
 ```bash
-vcpkg install
+go build -trimpath -o iggen .
 ```
 
-### vcpkg 사용 (권장)
+`task`가 설치되어 있다면 태스크를 사용할 수 있습니다:
 
 ```bash
-cmake --preset debug
-cmake --build --preset debug
-```
-
-### 시스템 라이브러리 사용
-
-```bash
-cmake --preset debug-native
-cmake --build --preset debug-native
-```
-
-릴리스 빌드는 `debug` 대신 `release` 프리셋을 사용합니다.
-
-### 경고를 오류로 취급 (CI와 동일)
-
-```bash
-cmake --preset debug -B build/strict -DIGGEN_WARNINGS_AS_ERRORS=ON
-cmake --build build/strict
+task build     # go build -trimpath -o iggen .
+task lint      # gofmt 검사 + go vet
+task test      # go vet ./... + go test ./...
+task test-race # go test ./... -race
+task release   # 5개 플랫폼 크로스컴파일 → dist/
 ```
 
 ### 재현 가능한 빌드
 
-- vcpkg 의존성은 `vcpkg.json`의 `builtin-baseline`으로 기준 리비전을 고정합니다.
-- `wcppcli`와 `LLM_client`는 `FetchContent`로 가져오며 이동하는 브랜치가 아니라 **커밋 SHA**로
-  고정합니다(`CMakeLists.txt`).
-- 로컬에서 두 저장소를 수정하며 작업할 때는 소스 디렉토리를 덮어쓸 수 있습니다:
-
-  ```bash
-  cmake --preset debug -DFETCHCONTENT_SOURCE_DIR_WCPPCLI=/path/to/wcppcli
-  ```
+- 의존성은 `go.mod`/`go.sum`으로 고정되며 `go build`는 기본으로 모듈 무결성을 검증합니다.
+- 빌드 경로는 `-trimpath`로 제거해 산출물에 로컬 경로가 남지 않게 합니다.
+- 사내 Go 라이브러리(`wcli`, `LLM_client_go`)를 로컬에서 수정하며 작업할 때는 `go.mod`의
+  `replace` 지시문을 사용할 수 있습니다(커밋 전 제거).
 
 ## 지원 범위
 
 | 항목        | 지원                                                             |
 | ----------- | ---------------------------------------------------------------- |
 | OS          | Linux, macOS, Windows (CI에서 3개 OS 빌드·테스트)                |
-| 컴파일러    | GCC, Clang, MSVC (C++17)                                         |
-| 빌드 시스템 | CMake 3.20+, Ninja                                               |
-| 의존성      | vcpkg: cpp-httplib(openssl), nlohmann-json, cpr, spdlog          |
+| 언어        | Go 1.26.3                                                        |
+| 빌드 시스템 | Go modules (`go build`, `task`)                                  |
+| 배포 플랫폼 | linux/amd64, linux/arm64, darwin/amd64, darwin/arm64, windows/amd64 |
+| 의존성      | `github.com/wkqco33/wcli` v0.2.3, `github.com/wkqco33/LLM_client_go` v0.2.0 |
 
 ## 테스트
 
 ```bash
-cmake --preset debug
-cmake --build --preset debug
-ctest --preset debug --output-on-failure
+go test ./... -race
 ```
 
+`task test`는 `go vet ./...`와 `go test ./...`를, `task test-race`는 `go test ./... -race`를
+실행합니다.
+
 테스트는 **외부 네트워크에 의존하지 않습니다**. HTTP가 필요한 CLI 계약 테스트
-(`tests/test_cli.cpp`)는 `127.0.0.1` 루프백 목 서버를 띄워 `IGGEN_API_BASE_URL`로 연결합니다.
+(`internal/cli/*_test.go`)는 `net/http/httptest`로 `127.0.0.1` 루프백 목 서버를 띄워
+`IGGEN_API_BASE_URL`로 연결합니다.
 
 ## 프로젝트 구조
 
 ```text
 iggen/
-├── include/
-│   ├── cli.hpp               # CLI 진입점 (테스트 가능한 run())
-│   ├── detector.hpp          # 파일 확장자 → 언어 감지
-│   ├── project_scanner.hpp   # --ai용 프로젝트 컨텍스트 스캔
-│   ├── ignore_rules.hpp      # 스캐너 공용 제외 규칙
-│   ├── api_client.hpp        # gitignore.io API 호출 (재시도/검증)
-│   ├── template_store.hpp    # 템플릿 저장소 (load/save/merge/render)
-│   ├── default_templates.hpp # 내장 기본값 (자동 생성)
-│   ├── ai_refiner.hpp        # LLM 프롬프트/응답 파싱
-│   ├── file_writer.hpp       # 파일 출력/덮어쓰기 정책
-│   ├── report.hpp            # --json 출력 계약
-│   ├── secret_input.hpp      # 시크릿 파일/stdin 입력
-│   ├── paths.hpp             # 사용자 데이터 디렉토리 해석
-│   ├── exit_code.hpp         # 종료 코드 계약
-│   └── version.hpp.in        # 버전 템플릿 (CMake가 생성)
-├── src/
-│   └── main.cpp              # 진입점 (iggen::run 호출만)
+├── main.go                   # 진입점 (internal/cli 호출만)
+├── internal/
+│   ├── buildinfo/            # 버전 단일 소스 (version.go)
+│   ├── exitcode/             # 종료 코드 계약
+│   ├── detect/               # 파일 확장자 → 언어 감지
+│   ├── scan/                 # --ai용 프로젝트 컨텍스트 스캔
+│   ├── ignore/               # 스캐너 공용 제외 규칙
+│   ├── gitignoreio/          # gitignore.io API 호출 (재시도/검증)
+│   ├── templates/            # 템플릿 저장소 (load/save/merge/render, defaults.json 내장)
+│   ├── ai/                   # LLM 프롬프트/응답 파싱
+│   ├── output/               # 파일 출력/덮어쓰기 정책
+│   ├── report/               # --json 출력 계약
+│   ├── secret/               # 시크릿 파일/stdin 입력
+│   ├── paths/                # 사용자 데이터 디렉토리 해석
+│   └── cli/                  # CLI 진입점 (테스트 가능한 Run())
 ├── tools/
 │   ├── fetch_defaults.py     # 내장 기본값 재생성 스크립트
-│   └── generate_sbom.py      # 릴리스 SPDX SBOM 생성기 (vcpkg 의존성)
-├── tests/
-│   ├── test_cli.cpp          # CLI 계약(종료 코드·스트림·JSON) E2E
-│   ├── test_detector.cpp     # 언어 감지
-│   ├── test_ignore_rules.cpp # 제외 규칙
-│   ├── test_file_writer.cpp  # 출력/덮어쓰기 정책
-│   ├── test_template_store.cpp # 저장소 로드/저장/병합
-│   ├── test_paths.cpp        # 경로 해석
-│   ├── test_api_client.cpp   # API 입력 검증/엔드포인트 파싱
-│   ├── test_project_scanner.cpp # 컨텍스트 스캔
-│   ├── test_report.cpp       # JSON 계약 + 시크릿 입력
-│   ├── test_ai_refiner.cpp   # LLM 응답 파싱
-│   └── smoke_test.cpp        # 헤더 공용 컴파일/링크
+│   └── generate_sbom.py      # 릴리스 SPDX SBOM 생성기 (go.sum 기반)
 ├── AGENTS.md             # 에이전트/개발자 개발 가이드
 ├── CHANGELOG.md          # 변경 이력 (Keep a Changelog)
 ├── CONTRIBUTING.md       # 기여 가이드
@@ -288,16 +258,19 @@ iggen/
 └── LICENSE               # MIT 라이선스
 ```
 
+각 `internal/*` 패키지에는 해당 패키지의 계약을 검증하는 `*_test.go`가 함께 위치합니다
+(`exitcode`, `detect`, `ignore`, `paths`, `scan`, `gitignoreio`, `report`, `secret`, `output`,
+`templates`, `ai`, `cli`, `buildinfo`).
+
 ## 코드 스타일
 
 ```bash
-clang-format -i src/*.cpp include/*.hpp tests/*.cpp
-clang-tidy -p build/debug src/main.cpp
+gofmt -w .
+go vet ./...
 ```
 
-`.clang-format` (LLVM, 4-space indent, 100 col) 및 `.clang-tidy` 설정 파일을 따릅니다.
-CI는 포맷 검사(`clang-format --dry-run --Werror`), clang-tidy, `-Werror` 빌드를 함께
-실행합니다.
+포맷은 `gofmt` 기준을 따르며, `task lint`가 `gofmt -l` 검사와 `go vet ./...`를 실행합니다.
+선택적으로 `golangci-lint`를 사용할 수 있습니다.
 
 ## 보안
 
@@ -305,9 +278,9 @@ CI는 포맷 검사(`clang-format --dry-run --Werror`), clang-tidy, `-Werror` �
 - 템플릿 이름은 `[A-Za-z0-9+#._-]{1,64}`로 검증한 뒤에만 URL에 사용합니다.
 - LLM API 키는 `--ai-api-key-file`/`--ai-api-key-stdin`/환경변수로 받습니다.
 - 릴리스는 CI에서만 수행하고 SHA-256 체크섬, SPDX SBOM, 빌드 provenance를 함께 제공합니다.
-  SBOM은 `tools/generate_sbom.py`가 vcpkg 설치 상태(`vcpkg/status`)에서 뽑은 **의존성
-  버전 목록**(purl 포함)과 산출물 체크섬을 담으며, `gh attestation verify <asset> --repo wkqco33/iggen`로
-  provenance를 검증할 수 있습니다.
+  SBOM은 `tools/generate_sbom.py`가 `go.sum`에서 뽑은 **의존성 버전 목록**
+  (`pkg:golang/<module>@<version>` purl 포함)과 산출물 체크섬을 담으며,
+  `gh attestation verify <asset> --repo wkqco33/iggen`로 provenance를 검증할 수 있습니다.
 - 보안 취약점 신고는 [SECURITY.md](SECURITY.md)를 참고하세요.
 
 ## 라이선스

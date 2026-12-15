@@ -4,9 +4,10 @@
 
 ## 개발 환경
 
-- C++17, CMake 3.20+, Ninja
-- vcpkg (`cpp-httplib`, `OpenSSL`, `nlohmann-json`, `cpr`, `spdlog`)
-- `wcppcli`, `LLM_client`는 CMake `FetchContent`로 커밋 SHA에 고정해 내려받습니다(별도 초기화 불필요)
+- Go 1.26.3
+- (선택) `task`, `golangci-lint`
+- 의존성(`github.com/wkqco33/wcli`, `github.com/wkqco33/LLM_client_go`)은 Go 모듈로
+  버전이 고정되어 있어 `go build`/`go test`가 자동으로 내려받습니다(별도 초기화 불필요)
 
 ## 작업 절차
 
@@ -17,23 +18,21 @@
 4. 코드 스타일을 맞춥니다:
 
    ```bash
-   clang-format -i src/*.cpp include/*.hpp tests/*.cpp
-   clang-tidy -p build/debug src/main.cpp
+   gofmt -w .
+   go vet ./...
    ```
 
 5. 모든 테스트가 통과하는지 확인합니다:
 
    ```bash
-   cmake --preset debug
-   cmake --build --preset debug
-   ctest --preset debug --output-on-failure
+   go test ./... -race
    ```
 
-6. CI와 동일한 경고 정책으로도 빌드합니다:
+6. 포맷·경고·vet 정책을 확인합니다(CI와 동일):
 
    ```bash
-   cmake --preset debug -B build/strict -DIGGEN_WARNINGS_AS_ERRORS=ON
-   cmake --build build/strict
+   test -z "$(gofmt -l .)"
+   go vet ./...
    ```
 
 7. 사용자에게 보이는 변경(플래그, 종료 코드, 환경변수, 동작)이면 `README.md`와

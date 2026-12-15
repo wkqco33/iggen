@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 jobs:
-  # 태그(v1.2.3)와 CMakeLists.txt/vcpkg.json/CHANGELOG의 버전이 모두 일치해야 릴리스한다.
+  # 태그(v1.2.3)와 internal/buildinfo/version.go, CHANGELOG의 버전이 모두 일치해야 릴리스한다.
   verify-version:
     name: Verify version consistency
     runs-on: ubuntu-latest
@@ -18,125 +18,115 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - name: Compare tag with project version, vcpkg manifest, and CHANGELOG
+      - name: Compare tag with buildinfo version and CHANGELOG
         run: |
           TAG="${GITHUB_REF_NAME#v}"
-          CMAKE_VERSION="$(sed -n 's/^project(iggen VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)"
-          VCPKG_VERSION="$(python3 -c "import json;print(json.load(open('vcpkg.json'))['version-string'])")"
-          echo "tag=$TAG cmake=$CMAKE_VERSION vcpkg=$VCPKG_VERSION"
-          test "$TAG" = "$CMAKE_VERSION" || { echo "::error::tag ($TAG) != CMakeLists.txt ($CMAKE_VERSION)"; exit 1; }
-          test "$TAG" = "$VCPKG_VERSION" || { echo "::error::tag ($TAG) != vcpkg.json ($VCPKG_VERSION)"; exit 1; }
+          BUILD_VERSION="$(sed -n 's/^[[:space:]]*const Version = "\([0-9.]*\)".*/\1/p' internal/buildinfo/version.go)"
+          echo "tag=$TAG buildinfo=$BUILD_VERSION"
+          test -n "$BUILD_VERSION" || { echo "::error::internal/buildinfo/version.go has no const Version"; exit 1; }
+          test "$TAG" = "$BUILD_VERSION" || { echo "::error::tag ($TAG) != internal/buildinfo/version.go ($BUILD_VERSION)"; exit 1; }
           grep -q "^## \[$TAG\]" CHANGELOG.md || { echo "::error::CHANGELOG.md has no section for $TAG"; exit 1; }
       - name: SBOM generator selftest
         run: python3 tools/generate_sbom.py --selftest
 
   build:
-    name: Build (${{ matrix.os }})
+    name: Build (${{ matrix.asset_name }})
     needs: verify-version
     permissions:
       contents: write   # release upload
       id-token: write   # build provenance attestation
       attestations: write
     strategy:
+      fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          - goos: linux
+            goarch: amd64
+            ext: ""
+            archive: tar.gz
             asset_name: iggen_linux_amd64.tar.gz
-          - os: macos-latest
+          - goos: linux
+            goarch: arm64
+            ext: ""
+            archive: tar.gz
+            asset_name: iggen_linux_arm64.tar.gz
+          - goos: darwin
+            goarch: amd64
+            ext: ""
+            archive: tar.gz
+            asset_name: iggen_darwin_amd64.tar.gz
+          - goos: darwin
+            goarch: arm64
+            ext: ""
+            archive: tar.gz
             asset_name: iggen_darwin_arm64.tar.gz
-          - os: windows-latest
+          - goos: windows
+            goarch: amd64
+            ext: ".exe"
+            archive: zip
             asset_name: iggen_windows_amd64.zip
 
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     timeout-minutes: 60
 
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          submodules: recursive
           # 빌드 단계에 GITHUB_TOKEN을 남기지 않는다(공급망 보안).
           persist-credentials: false
 
-      - name: Install Ninja (Linux)
-        if: runner.os == 'Linux'
-        run: sudo apt-get install -y ninja-build
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false # 릴리스 잡에서는 모듈 캐시를 사용하지 않는다(캐시 오염 방지)
 
-      - name: Install Ninja (macOS)
-        if: runner.os == 'macOS'
-        run: brew install ninja
-
-      - name: Setup MSVC + Ninja (Windows)
-        if: runner.os == 'Windows'
-        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
-
-      - name: Install Ninja (Windows)
-        if: runner.os == 'Windows'
-        run: choco install ninja --no-progress -y
-
-      # GitHub-hosted runners have vcpkg pre-installed at $VCPKG_INSTALLATION_ROOT
-      - name: Set VCPKG_ROOT
+      - name: Vet and test
         shell: bash
-        run: echo "VCPKG_ROOT=$VCPKG_INSTALLATION_ROOT" >> "$GITHUB_ENV"
+        run: |
+          set -euo pipefail
+          go vet ./...
+          go test ./... -count=1
 
-      - name: Configure (Windows)
-        if: runner.os == 'Windows'
-        run: cmake --preset release -DVCPKG_TARGET_TRIPLET=x64-windows-static
-
-      - name: Configure (Unix)
-        if: runner.os != 'Windows'
-        run: cmake --preset release
-
-      - name: Build
-        run: cmake --build --preset release
-
-      # 릴리스 바이너리도 테스트를 통과한 코드에서만 배포한다(빌드 후에 실행해야 한다).
-      - name: Test
-        shell: bash
-        run: ctest --preset release --output-on-failure < /dev/null
-
-      # Package as an archive per PACKAGE_GUIDE (archive format preferred over bare binary).
       - name: Stage binary, license, and README
         shell: bash
         run: |
+          set -euo pipefail
+          rm -rf staging
           mkdir -p staging
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            cp build/release/iggen.exe staging/iggen.exe
-          else
-            cp build/release/iggen staging/iggen
-          fi
+          GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} \
+            go build -trimpath -o "staging/iggen${{ matrix.ext }}" .
           cp LICENSE README.md staging/
 
       - name: Package archive (Unix)
-        if: runner.os != 'Windows'
-        shell: bash
-        run: tar -czf "${{ matrix.asset_name }}" -C staging iggen LICENSE README.md
-
-      - name: Package archive (Windows)
-        if: runner.os == 'Windows'
+        if: matrix.archive == 'tar.gz'
         shell: bash
         run: |
-          powershell -Command "Compress-Archive -Path staging/iggen.exe,staging/LICENSE,staging/README.md -DestinationPath '${{ matrix.asset_name }}'"
+          set -euo pipefail
+          tar -czf "${{ matrix.asset_name }}" -C staging "iggen${{ matrix.ext }}" LICENSE README.md
+
+      - name: Package archive (Windows)
+        if: matrix.archive == 'zip'
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd staging && zip -qr "../${{ matrix.asset_name }}" "iggen${{ matrix.ext }}" LICENSE README.md)
 
       - name: Generate SHA-256 checksum
         shell: bash
         run: |
+          set -euo pipefail
           sha256sum "${{ matrix.asset_name }}" > "${{ matrix.asset_name }}.sha256"
 
-      # 바이너리 스캔은 C++ 의존성을 찾지 못하므로 vcpkg 설치 상태에서 실제 의존성 목록을 만든다.
-      - name: Generate SBOM (SPDX, vcpkg dependencies)
+      # 바이너리 스캔은 의존성을 찾지 못하므로 go.sum에서 실제 의존성 목록을 만든다.
+      - name: Generate SBOM (SPDX, Go module dependencies)
         shell: bash
         run: |
           set -euo pipefail
-          PY=python3
-          if [ "${{ runner.os }}" = "Windows" ]; then PY=python; fi
-          status_args=""
-          while IFS= read -r status_file; do
-            status_args="$status_args --status $status_file"
-          done < <(find build/release/vcpkg_installed -path '*/vcpkg/status' -type f)
-          $PY tools/generate_sbom.py \
+          python3 tools/generate_sbom.py \
             --asset "${{ matrix.asset_name }}" \
-            --out "${{ matrix.asset_name }}.spdx.json" \
-            $status_args
+            --gosum go.sum \
+            --out "${{ matrix.asset_name }}.spdx.json"
 
       - name: Attest build provenance
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
