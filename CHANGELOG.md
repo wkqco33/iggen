@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- 기본 Ollama 모델을 `deepseek-v4.1-flash:1214-cloud`로 변경 (기존 `llama3`)
+
 ## [0.5.0] - 2026-09-14
 
 ### Changed

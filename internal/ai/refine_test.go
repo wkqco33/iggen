@@ -112,7 +112,7 @@ func TestRefineWithMockSuccess(t *testing.T) {
 	ctx := scan.ProjectContext{DetectedBuildFiles: []string{"CMakeLists.txt"}}
 
 	result := RefineGitignoreWithClient(context.Background(), testClient(server), "build/\n", ctx,
-		Config{Model: "llama3"})
+		Config{Model: "deepseek-v4.1-flash:1214-cloud"})
 	if !result.Success {
 		t.Fatalf("refine failed: %s", result.ErrorMessage)
 	}
@@ -134,7 +134,7 @@ func TestRefineWithSummary(t *testing.T) {
 	ctx := scan.ProjectContext{}
 
 	result := RefineGitignoreWithClient(context.Background(), testClient(server), "build/\n", ctx,
-		Config{Model: "llama3"})
+		Config{Model: "deepseek-v4.1-flash:1214-cloud"})
 	if !result.Success {
 		t.Fatalf("refine failed: %s", result.ErrorMessage)
 	}
@@ -151,7 +151,7 @@ func TestRefineFailureIsGraceful(t *testing.T) {
 	ctx := scan.ProjectContext{}
 
 	result := RefineGitignoreWithClient(context.Background(), testClient(server), "build/\n", ctx,
-		Config{Model: "llama3"})
+		Config{Model: "deepseek-v4.1-flash:1214-cloud"})
 	if result.Success {
 		t.Fatal("refine must fail on an upstream error")
 	}
@@ -168,8 +168,8 @@ func TestDefaults(t *testing.T) {
 	if config.Provider != "ollama" {
 		t.Errorf("default provider = %q, want ollama", config.Provider)
 	}
-	if config.Model != "llama3" {
-		t.Errorf("default model = %q, want llama3", config.Model)
+	if config.Model != "deepseek-v4.1-flash:1214-cloud" {
+		t.Errorf("default model = %q, want deepseek-v4.1-flash:1214-cloud", config.Model)
 	}
 	if config.BaseURL != "http://localhost:11434" {
 		t.Errorf("default base URL = %q", config.BaseURL)

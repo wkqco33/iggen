@@ -19,7 +19,7 @@ import (
 // Default settings used when a Config field is left empty.
 const (
 	DefaultProvider    = "ollama"
-	DefaultModel       = "llama3"
+	DefaultModel       = "deepseek-v4.1-flash:1214-cloud"
 	DefaultBaseURL     = "http://localhost:11434"
 	DefaultTimeoutMS   = 45000
 	defaultTemperature = 0.2

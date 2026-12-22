@@ -55,7 +55,7 @@ func defaultOptions() Options {
 	return Options{
 		Output:     ".gitignore",
 		AIProvider: "ollama",
-		AIModel:    "llama3",
+		AIModel:    "deepseek-v4.1-flash:1214-cloud",
 		AIBaseURL:  "http://localhost:11434",
 	}
 }
@@ -113,7 +113,7 @@ func (a *App) addGenerateFlags(flags *wcli.FlagSet) {
 	flags.StringVar(&opts.AIProvider, "ai-provider", "", opts.AIProvider,
 		"LLM provider (default: ollama)")
 	flags.StringVar(&opts.AIModel, "ai-model", "", opts.AIModel,
-		"LLM model (default: llama3)")
+		"LLM model (default: deepseek-v4.1-flash:1214-cloud)")
 	flags.StringVar(&opts.AIBaseURL, "ai-base-url", "", opts.AIBaseURL,
 		"LLM base endpoint URL (default: http://localhost:11434)")
 	flags.StringVar(&opts.AIAPIKeyFlag, "ai-api-key", "", opts.AIAPIKeyFlag,

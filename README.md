@@ -50,7 +50,7 @@ iggen update [options] # gitignore.io 템플릿 캐시 최신화
 | 옵션                     | 설명                                                     |
 | ------------------------ | -------------------------------------------------------- |
 | `--ai-provider <p>`      | LLM 프로바이더 지정 (기본값: `ollama`)                   |
-| `--ai-model <m>`         | LLM 모델 지정 (기본값: `llama3`)                         |
+| `--ai-model <m>`         | LLM 모델 지정 (기본값: `deepseek-v4.1-flash:1214-cloud`)                         |
 | `--ai-base-url <u>`      | LLM 엔드포인트 URL (기본값: `http://localhost:11434`)    |
 | `--ai-api-key-file <f>`  | API 키를 파일에서 읽기 (후행 개행 제거)                  |
 | `--ai-api-key-stdin`     | API 키를 stdin에서 읽기 (`pass show key \| iggen ...`)   |
@@ -128,7 +128,7 @@ iggen update
 | `IGGEN_API_BASE_URL`       | gitignore.io 엔드포인트 재정의 (사내 미러·목 서버 테스트용) |
 | `IGGEN_API_RETRIES`        | 일시적 오류 재시도 횟수 (기본 2, 0~5)                       |
 | `IGGEN_AI_PROVIDER`        | LLM 프로바이더 (기본 `ollama`)                              |
-| `IGGEN_AI_MODEL`           | LLM 모델명 (기본 `llama3`)                                  |
+| `IGGEN_AI_MODEL`           | LLM 모델명 (기본 `deepseek-v4.1-flash:1214-cloud`)                                  |
 | `IGGEN_AI_BASE_URL` / `OLLAMA_HOST` | LLM 서버 주소 (기본 `http://localhost:11434`)     |
 | `IGGEN_AI_API_KEY` / `OPENAI_API_KEY` | LLM API 키                                |
 | `NO_COLOR`, `TERM=dumb`    | 색상 출력 비활성화                                          |
